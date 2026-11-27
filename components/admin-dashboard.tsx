@@ -161,31 +161,45 @@ export function AdminDashboard({ simulation = false, clientMode = false, groupCo
     setAutoRefresh(false)
     setManualSearching(true)
     setLoading(true)
-    setNotice('Buscando os mais vendidos, priorizando sinais de lojas nacionais e evitando produtos com indicação explícita de importação...')
+    setNotice('Buscando até 3 páginas por categoria, uma categoria por vez, para evitar que a consulta seja interrompida...')
+    const terms = ['eletrônicos', 'moda feminina', 'moda masculina', 'beleza e maquiagem', 'casa e cozinha', 'acessórios', 'esportes e fitness', 'brinquedos e bebê', 'pet shop', 'ferramentas e automotivo']
+    const received: Product[] = []
+    const warnings: string[] = []
     try {
-      const response = await fetch('/api/shopee-live-deals', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          credentials,
-          refreshKey: readSavedRefreshKey(0),
-          mode: 'best-selling',
-          keyword: '',
-          limit: 50,
-          pages: 3,
-          terms: ['eletrônicos', 'moda feminina', 'moda masculina', 'beleza e maquiagem', 'casa e cozinha', 'acessórios', 'esportes e fitness', 'brinquedos e bebê', 'pet shop', 'ferramentas e automotivo'],
-          bulkSearch: true,
-        }),
-      })
-      const rawResponse = await response.text()
-      let data: any
-      try { data = JSON.parse(rawResponse) } catch { throw new Error('O servidor retornou uma resposta inválida durante a busca em lote. Aguarde alguns segundos e tente novamente.') }
-      if (!response.ok || data.error) throw new Error(data.error || 'Falha na busca em lote.')
-      const received: Product[] = Array.isArray(data.products) ? data.products : []
+      for (let index = 0; index < terms.length; index += 1) {
+        if (manualSearchStop.current) break
+        const term = terms[index]
+        setNotice(`Buscando categoria ${index + 1} de ${terms.length}: ${term}...`)
+        try {
+          const response = await fetch('/api/shopee-live-deals', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              credentials,
+              refreshKey: readSavedRefreshKey(0),
+              mode: 'best-selling',
+              keyword: '',
+              limit: 50,
+              pages: 3,
+              terms: [term],
+              bulkSearch: true,
+            }),
+          })
+          const rawResponse = await response.text()
+          let data: any
+          try { data = JSON.parse(rawResponse) } catch { throw new Error('Resposta inválida da API.') }
+          if (!response.ok || data.error) throw new Error(data.error || `Falha na categoria ${term}.`)
+          if (Array.isArray(data.products)) received.push(...data.products)
+          if (Array.isArray(data.warnings)) warnings.push(...data.warnings)
+        } catch (error) {
+          warnings.push(`A categoria “${term}” falhou: ${error instanceof Error ? error.message : 'erro desconhecido'}`)
+        }
+        if (!manualSearchStop.current && index < terms.length - 1) await new Promise((resolve) => window.setTimeout(resolve, 350))
+      }
+      const uniqueReceived = [...new Map(received.map((item) => [item.id, item])).values()]
       const known = new Set([...productsRef.current.map((item) => item.id), ...seenIds])
       const savedHidden = (() => { try { return JSON.parse(window.localStorage.getItem('shopee-hidden-offers') || '{}') as Record<string, number> } catch { return {} } })()
-      const fresh = received.filter((item) => !known.has(item.id) && !(savedHidden[item.id] > Date.now()) && Number(item.dealPrice) > 0)
-      // Embaralha a ordem das novas ofertas para misturar categorias em vez de exibi-las por sequência de busca.
+      const fresh = uniqueReceived.filter((item) => !known.has(item.id) && !(savedHidden[item.id] > Date.now()) && Number(item.dealPrice) > 0)
       for (let i = fresh.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1))
         ;[fresh[i], fresh[j]] = [fresh[j], fresh[i]]
@@ -199,9 +213,10 @@ export function AdminDashboard({ simulation = false, clientMode = false, groupCo
         setProducts((current) => [...current, ...fresh.filter((item) => !current.some((old) => old.id === item.id))])
         setSeenIds((current) => [...new Set([...current, ...fresh.map((item) => item.id)])])
       }
-      setOfferHistory((current) => [...received, ...current.filter((old) => !received.some((item) => item.id === old.id))])
-      const warningText = Array.isArray(data.warnings) && data.warnings.length ? ` Algumas categorias não responderam: ${data.warnings.map((warning: string) => warning.replace(/^A categoria /, '')).join(', ')}.` : ''
-      setNotice(`Busca em lote concluída: ${received.length} ofertas recebidas da API, ${fresh.length} novas adicionadas. Foram consultadas até 3 páginas em cada uma de 10 categorias, com limite de 50 itens por página.${warningText}`)
+      setOfferHistory((current) => [...uniqueReceived, ...current.filter((old) => !uniqueReceived.some((item) => item.id === old.id))])
+      const warningText = warnings.length ? ` Avisos: ${warnings.join(' ')}` : ''
+      const stoppedText = manualSearchStop.current ? ' A busca foi interrompida pelo usuário.' : ''
+      setNotice(`Busca em lote concluída: ${uniqueReceived.length} ofertas únicas recebidas da API e ${fresh.length} novas adicionadas. Cada uma das 10 categorias foi consultada separadamente, com até 3 páginas de 50 itens.${warningText}${stoppedText}`)
       window.setTimeout(() => document.getElementById('ofertas-encontradas')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Não foi possível concluir a busca em lote.')
