@@ -27,7 +27,7 @@ export async function POST(request: Request) {
     for (const chatId of destinationIds) {
       if (!isAffiliateLinkOffer) {
         const cooldown = chatId === String(defaultChatId || '') ? '24 hours' : '7 days'
-        await db.execute(sql`DELETE FROM telegram_sent_offers WHERE sent_at < NOW() - CASE WHEN chat_id = ${defaultChatId} THEN INTERVAL '24 hours' ELSE INTERVAL '7 days' END`)
+        await db.execute(sql`DELETE FROM telegram_sent_offers WHERE (chat_id = ${defaultChatId} AND sent_at + INTERVAL '24 hours' < NOW()) OR (chat_id <> ${defaultChatId} AND sent_at + INTERVAL '7 days' < NOW())`)
         const titleRows = await db.execute(sql`SELECT title FROM telegram_sent_offers WHERE chat_id = ${chatId} AND sent_at >= NOW() - ${cooldown}::interval`)
         const duplicateInThisGroup = titleRows.rows.some((row) => normalizeTitle(String(row.title || '')) === normalizedIncomingTitle)
         if (duplicateInThisGroup) {
@@ -88,8 +88,8 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const scope = new URL(request.url).searchParams.get('scope')
-    if (scope === '24h') await db.execute(sql`DELETE FROM telegram_sent_offers WHERE chat_id = ${process.env.TELEGRAM_CHAT_ID} AND sent_at < NOW() - INTERVAL '24 hours'`)
-    else if (scope === '7d') await db.execute(sql`DELETE FROM telegram_sent_offers WHERE chat_id <> ${process.env.TELEGRAM_CHAT_ID} AND sent_at < NOW() - INTERVAL '7 days'`)
+    if (scope === '24h') await db.execute(sql`DELETE FROM telegram_sent_offers WHERE chat_id = ${process.env.TELEGRAM_CHAT_ID} AND sent_at + INTERVAL '24 hours' < NOW()`)
+    else if (scope === '7d') await db.execute(sql`DELETE FROM telegram_sent_offers WHERE chat_id <> ${process.env.TELEGRAM_CHAT_ID} AND sent_at + INTERVAL '7 days' < NOW()`)
     else await db.execute(sql`DELETE FROM telegram_sent_offers`)
     return NextResponse.json({ ok: true, scope })
   } catch { return NextResponse.json({ error: 'Não foi possível limpar o histórico.' }, { status: 500 }) }
@@ -99,7 +99,7 @@ export async function GET() {
   try {
     // O painel mostra somente as publicações de hoje para facilitar o controle diário.
     // A consulta de bloqueio acima continua usando uma janela móvel de 24 horas por grupo.
-    await db.execute(sql`DELETE FROM telegram_sent_offers WHERE sent_at < NOW() - CASE WHEN chat_id = ${process.env.TELEGRAM_CHAT_ID} THEN INTERVAL '24 hours' ELSE INTERVAL '7 days' END`)
+    await db.execute(sql`DELETE FROM telegram_sent_offers WHERE (chat_id = ${process.env.TELEGRAM_CHAT_ID} AND sent_at + INTERVAL '24 hours' < NOW()) OR (chat_id <> ${process.env.TELEGRAM_CHAT_ID} AND sent_at + INTERVAL '7 days' < NOW())`)
     const result = await db.execute(sql`SELECT product_id, title, chat_id, affiliate_url, sent_at FROM telegram_sent_offers WHERE sent_at >= NOW() - INTERVAL '24 hours' ORDER BY sent_at DESC`)
     const weekResult = await db.execute(sql`SELECT product_id, title, chat_id, affiliate_url, sent_at FROM telegram_sent_offers WHERE sent_at >= NOW() - INTERVAL '7 days' ORDER BY sent_at DESC`)
     // O produto só volta a ficar disponível após o maior prazo configurado (7 dias).
