@@ -21,30 +21,38 @@ async function ensureScheduleTable() {
 
 async function sendInvite(token: string, chatId: string) {
   const base = `https://api.telegram.org/bot${token}`
-  let response = await fetch(`${base}/sendPhoto`, {
+  const chatResponse = await fetch(`${base}/getChat?chat_id=${encodeURIComponent(chatId)}`, { cache: 'no-store' })
+  const chatResult = await chatResponse.json() as { ok?: boolean; description?: string; result?: { id?: number; title?: string; type?: string } }
+  if (!chatResponse.ok || !chatResult.ok || String(chatResult.result?.id) !== chatId) {
+    throw new Error(`O bot não conseguiu validar o Grupo 1 (${chatId}). ${chatResult.description || 'Confira se o token pertence ao bot que está no grupo.'}`)
+  }
+
+  const photoResponse = await fetch(`${base}/sendPhoto`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: chatId, photo: IMAGE_URL, caption: CAPTION }),
     cache: 'no-store',
   })
-  let result = await response.json() as { ok?: boolean; description?: string }
-  if (!response.ok || !result.ok) {
-    response = await fetch(`${base}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: CAPTION }),
-      cache: 'no-store',
-    })
-    result = await response.json() as { ok?: boolean; description?: string }
+  const photoResult = await photoResponse.json() as { ok?: boolean; description?: string }
+  if (photoResponse.ok && photoResult.ok) return
+
+  const textResponse = await fetch(`${base}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text: CAPTION }),
+    cache: 'no-store',
+  })
+  const textResult = await textResponse.json() as { ok?: boolean; description?: string }
+  if (!textResponse.ok || !textResult.ok) {
+    throw new Error(`O Telegram reconheceu o grupo "${chatResult.result?.title || chatId}", mas recusou a publicação em texto: ${textResult.description || 'erro desconhecido'}. Tentativa com foto: ${photoResult.description || 'sem detalhe'}.`)
   }
-  if (!response.ok || !result.ok) throw new Error(result.description || 'O Telegram recusou o envio.')
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json() as { botToken?: string; chatId?: string }
     const token = String(body.botToken || '').trim()
-    const chatId = String(body.chatId || '').trim()
+    const chatId = '-1003323444997'
     if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token)) {
       return NextResponse.json({ error: 'Token do Bot inválido. Confira as configurações do Telegram.' }, { status: 400 })
     }
@@ -56,11 +64,14 @@ export async function POST(request: Request) {
       ON CONFLICT (user_id, provider) DO UPDATE
       SET credentials = EXCLUDED.credentials, updated_at = NOW(), enabled = TRUE`)
 
-    await sendInvite(token, chatId)
+    // Grava o destino do agendamento antes do envio imediato. Assim, se o envio falhar,
+    // a próxima execução automática continuará apontando para o Grupo 1 informado no painel.
     await db.execute(sql`INSERT INTO premium_invite_schedule (id, chat_id, enabled, next_run_at, locked_until, updated_at)
       VALUES ('achadinhos-premium', ${chatId}, TRUE, NOW() + INTERVAL '24 hours', NULL, NOW())
       ON CONFLICT (id) DO UPDATE SET chat_id = EXCLUDED.chat_id, enabled = TRUE,
         next_run_at = NOW() + INTERVAL '24 hours', locked_until = NULL, updated_at = NOW()`)
+
+    await sendInvite(token, chatId)
 
     return NextResponse.json({ ok: true, message: 'Convite publicado agora. A próxima publicação ficou programada para o mesmo horário amanhã.' })
   } catch (error) {

@@ -54,7 +54,9 @@ export async function POST(request: Request) {
     const page = body.manualSearch && keyword ? Math.max(1, refreshKey) : refreshKey + 1
     const sortType = mode === 'commission-high' || mode === 'commission-low' ? 5 : mode === 'best-selling' || mode === 'week' || mode === 'month' || body.bulkSearch ? 2 : 1
     // listType 0 (recomendados) é a opção mais compatível para a consulta base.
-    const listType = 2
+    // Busca geral manual usa listType 0 (recomendados), mais compatível com a API Shopee.
+    // As buscas com palavra-chave e o fluxo em lote preservam o tipo atual.
+    const listType = body.manualSearch && !keyword && !body.bulkSearch ? 0 : 2
     const secretKey = !credentials.secretKey || credentials.secretKey === 'process.env.API_KEY' ? process.env.API_KEY || '' : credentials.secretKey
     const appId = credentials.appId || '18336041241'
     const affiliateId = credentials.affiliateId || '18336041241'
