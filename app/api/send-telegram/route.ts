@@ -27,7 +27,7 @@ export async function POST(request: Request) {
     for (const chatId of destinationIds) {
       if (!isAffiliateLinkOffer) {
         const cooldown = chatId === String(defaultChatId || '') ? '24 hours' : '7 days'
-        await db.execute(sql`DELETE FROM telegram_sent_offers WHERE (chat_id = ${defaultChatId} AND sent_at < NOW() - INTERVAL '24 hours') OR (chat_id <> ${defaultChatId} AND sent_at < NOW() - INTERVAL '7 days')`)
+        await db.execute(sql`DELETE FROM telegram_sent_offers WHERE sent_at < NOW() - CASE WHEN chat_id = ${defaultChatId} THEN INTERVAL '24 hours' ELSE INTERVAL '7 days' END`)
         const titleRows = await db.execute(sql`SELECT title FROM telegram_sent_offers WHERE chat_id = ${chatId} AND sent_at >= NOW() - ${cooldown}::interval`)
         const duplicateInThisGroup = titleRows.rows.some((row) => normalizeTitle(String(row.title || '')) === normalizedIncomingTitle)
         if (duplicateInThisGroup) {
